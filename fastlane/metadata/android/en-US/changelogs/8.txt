@@ -1,0 +1,1 @@
+Fixed: with many file types, the Open/Save dialog pushed Cancel and Open/Save out of the window.

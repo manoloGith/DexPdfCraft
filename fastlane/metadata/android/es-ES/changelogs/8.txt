@@ -1,0 +1,1 @@
+Corregido: con muchos tipos de archivo, el diálogo de abrir y guardar sacaba de la ventana los botones Cancelar y Abrir/Guardar.
