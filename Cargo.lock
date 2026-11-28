@@ -291,7 +291,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1379,6 +1379,7 @@ name = "craft-android"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "craft-files",
  "eframe",
  "egui",
  "jni",
@@ -1609,6 +1610,17 @@ dependencies = [
  "chrono",
  "craft-xml",
  "kurbo 0.13.1",
+ "log",
+ "serde",
+]
+
+[[package]]
+name = "craft-files"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "egui",
+ "fs4",
  "log",
  "serde",
 ]
@@ -2752,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "dexpdfcraft"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "craft",
@@ -3630,6 +3642,16 @@ dependencies = [
  "io-lifetimes 2.0.4",
  "rustix 1.1.6",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "fs4"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e72ed92b67c146290f88e9c89d60ca163ea417a446f61ffd7b72df3e7f1dfd5"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

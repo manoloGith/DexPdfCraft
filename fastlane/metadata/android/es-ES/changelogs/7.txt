@@ -1,0 +1,1 @@
+Diálogo de abrir y guardar de escritorio, con carpetas, sitios recientes y almacenamiento.

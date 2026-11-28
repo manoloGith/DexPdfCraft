@@ -13,7 +13,7 @@ members = ["apps/dexpdfcraft"]
 exclude = ["upstream", "craft-android"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -115,6 +115,6 @@ rfd = { path = "craft-android/vendor/rfd" }
 arboard = { path = "craft-android/vendor/arboard" }
 
 # DexPdfCraft: craft-libs' craft-platform with the clipboard's offer on Android
-# (craft-android/vendor/craft-platform; at the craft-libs revision upstream pins).
+# (craft-android/vendor/craft-platform-0a6e42b; at the craft-libs revision upstream pins).
 [patch."https://github.com/storytold/craft-libs"]
-craft-platform = { path = "craft-android/vendor/craft-platform" }
+craft-platform = { path = "craft-android/vendor/craft-platform-0a6e42b" }
