@@ -29,7 +29,7 @@ probe = []
 [dependencies]
 pdfcraft-render = { path = "../../upstream/crates/render" }
 pdfcraft-engine = { path = "../../upstream/crates/engine" }
-# PdfCraft's desktop interface, from the fork's `dexpdfcraft/android` branch (rfd and arboard shims).
+# PdfCraft's desktop interface, from the fork's `dexpdfcraft/android` branch.
 pdfcraft-ui-egui = { path = "../../upstream/crates/ui-egui" }
 egui = { version = "0.37", features = ["default_fonts"] }
 # wgpu draws; OpenGL ES (glow) is the fallback, as on the desktop app.
@@ -37,11 +37,15 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 log = "0.4"
 # The shared Android layer of the Crafting Apps: input, lifecycle, pickers, clipboard, printing.
 craft-android = { path = "../../craft-android/crates/craft-android" }
+# craft-libs' framework at the revision upstream pins: the runtime the interface is installed on,
+# and the file intake "Open with" feeds (as upstream/apps/pdfcraft uses it).
+craft = { git = "https://github.com/storytold/craft-libs", rev = "0a6e42b80bfd586aee6ee1144aa98cf1ea37a844", default-features = false, features = ["platform", "pages", "ui", "window"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # GameActivity (craft-android's CraftActivity), not NativeActivity: eframe's `accesskit`, which
 # pdfcraft-ui-egui turns on, is only available with it.
 eframe = { version = "0.37", default-features = false, features = ["android-game-activity"] }
-# The fork's shims under PdfCraft's names: this crate installs their Android backends.
-rfd = { package = "rfd-android-shim", path = "../../upstream/android/rfd-shim" }
-arboard = { package = "arboard-android-shim", path = "../../upstream/android/arboard-shim" }
+# rfd and arboard, patched with craft-android's Android backends (root Cargo.toml): this crate
+# installs them.
+rfd = { version = "0.17.2", default-features = false }
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }

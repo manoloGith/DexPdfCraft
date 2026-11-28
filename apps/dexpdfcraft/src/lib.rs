@@ -51,7 +51,7 @@ pub fn run(mut options: impl FnMut(eframe::Renderer) -> eframe::NativeOptions, l
     let mut last_error = None;
     for renderer in [eframe::Renderer::Wgpu, eframe::Renderer::Glow] {
         let launch = launch.clone();
-        let result = eframe::run_native("DexPdfCraft", options(renderer), Box::new(move |cc| Ok(create(cc, launch))));
+        let result = eframe::run_native("DexPdfCraft", options(renderer), Box::new(move |cc| create(cc, launch)));
         match result {
             Ok(()) => return,
             Err(e) => {
@@ -67,22 +67,22 @@ pub fn run(mut options: impl FnMut(eframe::Renderer) -> eframe::NativeOptions, l
     }
 }
 
-fn create(cc: &eframe::CreationContext<'_>, launch: Launch) -> Box<dyn eframe::App> {
+fn create(cc: &eframe::CreationContext<'_>, launch: Launch) -> Result<Box<dyn eframe::App>, Box<dyn std::error::Error + Send + Sync>> {
     if cfg!(feature = "probe") {
         let pdf = Ok(("sample.pdf".to_owned(), SAMPLE_PDF.to_vec()));
-        return Box::new(app::ProbeApp::new(cc, launch.platform, pdf));
+        return Ok(Box::new(app::ProbeApp::new(cc, launch.platform, pdf)));
     }
     // craft-android's shell: the activity's mouse, keyboard and insets, Back as the close button,
     // autosave when the window loses focus, the window title for DeX's taskbar, and the pages on
     // dark paper in the dark theme.
-    let shell = craft_android::Shell::new(pdfcraft::create(cc, &launch))
+    let shell = craft_android::Shell::new(pdfcraft::create(cc, &launch)?)
         .on_focus_lost(|app| app.autosave_now())
         .title(|app| match app.window_title.strip_suffix("PdfCraft") {
             Some(rest) => format!("{rest}DexPdfCraft"),
             None => app.window_title.clone(),
         })
         .on_theme_change(dark_paper::on_theme_change);
-    Box::new(shell)
+    Ok(Box::new(shell))
 }
 
 #[cfg(target_os = "android")]

@@ -6,9 +6,6 @@ use pdfcraft_ui_egui::PdfCraftApp;
 
 use crate::Launch;
 
-/// eframe storage key, as on the desktop.
-const STORAGE_KEY: &str = "pdfcraft";
-
 /// DexPdfCraft as About presents it, with thanks to PdfCraft (PdfCraft's own details follow).
 fn product() -> pdfcraft_ui_egui::product::Product {
     pdfcraft_ui_egui::product::Product {
@@ -41,19 +38,62 @@ fn product() -> pdfcraft_ui_egui::product::Product {
     }
 }
 
-pub fn create(cc: &eframe::CreationContext<'_>, launch: &Launch) -> PdfCraftApp {
+/// The app id the runtime knows the window by (the Android package).
+const APP_ID: &str = "io.github.dexpdfcraft";
+
+/// craft-libs' runtime under the interface, as the desktop app installs it (`install_runtime`
+/// in `upstream/apps/pdfcraft`): system appearance, windows and the interface fonts. Android's
+/// window has its frame drawn by the system (DeX's caption bar, or none on a phone), so the frame
+/// is the system's, never the app's own caption buttons.
+fn install_runtime(cc: &eframe::CreationContext<'_>) -> Result<(), String> {
+    use craft::host::target::{Backend, ShellInfo};
+    use craft::ui::InstallSpec;
+    use craft::window::desktop::{Desktop, DesktopKind};
+    use craft::window::policy::{Decision, Frame};
+    use craft::window::system::SystemWindows;
+    let ctx = cc.egui_ctx.clone();
+    let system = craft::ui::runtime::env::SystemReader::start(move || ctx.request_repaint());
+    let frame = Decision { frame: Frame::Native, overridden: Some(false), desktop: Desktop { kind: DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None } };
+    let spec = InstallSpec::new(ShellInfo::default().backend(Backend::from_env()), std::sync::Arc::new(SystemWindows))
+        .system(system)
+        .app_id(APP_ID)
+        .frame(frame);
+    // The interface language the fonts are for: the saved preference, else the system's.
+    let lang = {
+        use pdfcraft_ui_egui::i18n::{AUTO, Lang, normalize_pref};
+        let saved = pdfcraft_ui_egui::settings::open().get().behavior.language.clone();
+        Lang::from_pref(saved.as_deref().and_then(normalize_pref).unwrap_or(AUTO))
+    };
+    craft::ui::shell::embed::install(&cc.egui_ctx, spec, &pdfcraft_ui_egui::fonts::ui_fonts(lang))
+        .map(drop)
+        .map_err(|error| format!("the runtime could not be installed: {error}"))
+}
+
+/// PdfCraft's interface as the desktop app creates it (`app_creator` in `upstream/apps/pdfcraft`),
+/// minus what Android has no use for: the single-instance socket, the control channel, Apple
+/// events, system printers (Android's print dialog stands in) and update checks (the store
+/// updates).
+pub fn create(cc: &eframe::CreationContext<'_>, launch: &Launch) -> Result<PdfCraftApp, String> {
     pdfcraft_ui_egui::product::set(product());
-    let mut app = PdfCraftApp::new();
+    install_runtime(cc)?;
+    let ctx = cc.egui_ctx.clone();
+    let wake = craft::host::Wake::new(move || ctx.request_repaint());
+    let (intake, sender) = craft::platform::open::FileIntake::new(wake);
+    // "Open with", "Share" and drops from the activity arrive as the desktop's second launches do.
+    #[cfg(target_os = "android")]
+    {
+        craft_android::android::events::set_context(cc.egui_ctx.clone());
+        craft_android::android::events::on_open(move |paths| sender.open(paths.into_iter().map(std::path::PathBuf::from).collect()));
+    }
+    #[cfg(not(target_os = "android"))]
+    drop(sender);
+    let mut app = PdfCraftApp::with_intake(&cc.egui_ctx, intake);
     app.units = pdfcraft_ui_egui::units::Unit::system();
-    if let Some(json) = cc.storage.and_then(|s| s.get_string(STORAGE_KEY)) {
-        app.restore(&json);
-    }
-    app.window_state = pdfcraft_ui_egui::window_state::WindowState::started_with(cc.storage);
+    let settings = pdfcraft_ui_egui::settings::open();
+    app.apply_settings(settings.get());
+    app.attach_settings(settings);
     app.set_startup_update_check(false);
-    if let Some(dir) = pdfcraft_ui_egui::RecoveryStore::default_dir() {
-        app.enable_recovery(pdfcraft_ui_egui::RecoveryStore::new(dir));
-    }
-    app.ocr_verify.dictionary_dir = pdfcraft_ui_egui::default_dictionary_dir();
+    app.ocr_verify.dictionary_dir = pdfcraft_ui_egui::settings::dictionary_dir();
     match &cc.wgpu_render_state {
         Some(state) => {
             let adapter = state.adapter.get_info();
@@ -68,15 +108,9 @@ pub fn create(cc: &eframe::CreationContext<'_>, launch: &Launch) -> PdfCraftApp 
             craft_android::android::diag("renderer OpenGL ES (glow)");
         }
     }
-    // "Open with" and "Share" from other apps arrive as the desktop's OS events do.
+    // Print jobs go to Android's print dialog; the spool files live in the cache.
     #[cfg(target_os = "android")]
     {
-        craft_android::android::events::set_context(cc.egui_ctx.clone());
-        app.os_events = Some(Box::new(|| {
-            let paths = craft_android::android::events::opened();
-            if paths.is_empty() { Vec::new() } else { vec![pdfcraft_ui_egui::OsEvent::Open(paths)] }
-        }));
-        // Print jobs go to Android's print dialog; the spool files live in the cache.
         let cache = std::env::var_os("XDG_CACHE_HOME").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
         crate::android::print::install(&mut app, cache.join("print"));
     }
@@ -101,9 +135,9 @@ pub fn create(cc: &eframe::CreationContext<'_>, launch: &Launch) -> PdfCraftApp 
     if launch.sample
         && launch.files.is_empty()
         && first_time
-        && let Ok(mut inbox) = app.startup_inbox.lock()
+        && let Err(e) = app.open_bytes(&cc.egui_ctx, "DexPdfCraft sample.pdf", None, crate::SAMPLE_PDF.to_vec())
     {
-        inbox.push(("DexPdfCraft sample.pdf".to_owned(), crate::SAMPLE_PDF.to_vec()));
+        log::warn!("dexpdfcraft: sample: {e}");
     }
-    app
+    Ok(app)
 }

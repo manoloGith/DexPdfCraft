@@ -408,11 +408,7 @@ impl eframe::App for ProbeApp {
 }
 
 fn command_button(ui: &mut egui::Ui, spec: &CommandSpec) -> egui::Response {
-    let mut button = egui::Button::new(spec.label);
-    if let Some(s) = spec.shortcut {
-        button = button.shortcut_text(s.label(false));
-    }
-    ui.add(button)
+    ui.add(egui::Button::new(spec.label))
 }
 
 fn renderer_name(cc: &eframe::CreationContext<'_>) -> String {

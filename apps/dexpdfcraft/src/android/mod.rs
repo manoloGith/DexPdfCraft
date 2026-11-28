@@ -18,6 +18,8 @@ fn android_main(app: AndroidApp) {
         asset_dirs: vec![("models", "PDFCRAFT_MODELS"), ("tessdata", "TESSDATA_PREFIX")],
     };
     let Some(started) = platform::start(&app, &config) else { return };
+    // aws-lc detects the CPU's features here, once, as PdfCraft's desktop app does at start.
+    pdfcraft_engine::sign::init_crypto();
     platform::diag(&format!("DexPdfCraft {} (engine {})", env!("CARGO_PKG_VERSION"), pdfcraft_engine::build_info::VERSION));
     // The system pickers and clipboard behind PdfCraft's rfd and arboard (the fork's shims).
     rfd::set_backend(Box::new(SafPickers));

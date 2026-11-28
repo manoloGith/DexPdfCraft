@@ -1,0 +1,1 @@
+Basada en PdfCraft 0.22: cientos de arreglos y funciones de upstream. Capa Android puesta al día.

@@ -1,0 +1,1 @@
+Based on PdfCraft 0.22: hundreds of upstream fixes and features. Android layer updated for it.
