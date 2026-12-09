@@ -1,0 +1,3 @@
+# La misma versión de Rust que el resto del repositorio, sin los targets de Android.
+[toolchain]
+channel = "1.97.0"

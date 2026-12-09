@@ -1,0 +1,92 @@
+# Compila LiteOCR (tools/liteocr) para Windows y publica el zip portable como artefacto.
+name: LiteOCR
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/liteocr/**"
+      - ".github/workflows/liteocr.yml"
+
+permissions:
+  contents: read
+
+env:
+  PDFIUM_TAG: chromium%2F8193
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/liteocr
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Ninja como generador de CMake
+        run: echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+
+      - name: PDFium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pdfium"
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/pdfium.tgz" \
+            "https://github.com/run-llama/pdfium-binaries/releases/download/${PDFIUM_TAG}/pdfium-win-x64.tgz"
+          tar -xzf "$RUNNER_TEMP/pdfium.tgz" -C "$RUNNER_TEMP/pdfium"
+          echo "PDFIUM_LIB_PATH=$RUNNER_TEMP/pdfium/lib" >> "$GITHUB_ENV"
+          echo "PDFIUM_INCLUDE_PATH=$RUNNER_TEMP/pdfium/include" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.tesseract-rs
+            ~/AppData/Local/tesseract-rs
+            tools/liteocr/target
+          key: liteocr-windows-${{ hashFiles('tools/liteocr/Cargo.lock') }}
+
+      - name: Compilar
+        env:
+          TESSERACT_RS_SKIP_TESSDATA: "1"
+        run: cargo build --release --locked
+
+      - name: Tests
+        env:
+          TESSERACT_RS_SKIP_TESSDATA: "1"
+        run: cargo test --release --locked
+
+      - name: Prueba de OCR
+        run: |
+          mkdir -p "$RUNNER_TEMP/td"
+          for l in spa eng; do
+            curl -fsSL --retry 4 -o "$RUNNER_TEMP/td/$l.traineddata" \
+              "https://github.com/tesseract-ocr/tessdata_best/raw/main/$l.traineddata"
+          done
+          cp "$RUNNER_TEMP/pdfium/bin/pdfium.dll" target/release/
+          mkdir -p target/release/data/tessdata
+          cp "$RUNNER_TEMP"/td/*.traineddata target/release/data/tessdata/
+          target/release/liteocr.exe --cli --tesseract --formatos pdf,docx,xlsx --salida "$RUNNER_TEMP/out" packaging/prueba.png
+          ls -la "$RUNNER_TEMP/out"
+
+      - name: Empaquetar
+        run: |
+          # Runtime de Visual C++ junto al programa, para equipos que no lo tengan instalado.
+          EXTRA_FILES=""
+          for d in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            [ -f "/c/Windows/System32/$d" ] && EXTRA_FILES="$EXTRA_FILES /c/Windows/System32/$d"
+          done
+          export EXTRA_FILES
+          OUT_DIR="$GITHUB_WORKSPACE/dist" packaging/empaquetar.sh target/release/liteocr.exe \
+            "$RUNNER_TEMP/pdfium/bin/pdfium.dll" LiteOCR-windows-x64 "$RUNNER_TEMP/td"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiteOCR-windows-x64
+          path: dist/LiteOCR-windows-x64.zip
+          if-no-files-found: error

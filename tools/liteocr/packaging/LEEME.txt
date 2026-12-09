@@ -1,0 +1,52 @@
+LiteOCR - OCR de PDF e imágenes (versión portable para Windows)
+===============================================================
+
+Uso
+---
+1. Descomprime la carpeta donde quieras (escritorio, USB...). No hace falta instalar nada.
+2. Abre liteocr.exe (también puedes arrastrar archivos encima del .exe).
+3. La primera vez pulsa "Descargar modelos": baja OCRia-nano-1 (unos 70 MB, con su
+   ONNX Runtime) y, si faltan, los idiomas español e inglés de Tesseract. Se guardan en
+   la carpeta "data" junto al programa, así que la carpeta entera sigue siendo portable.
+4. Arrastra PDF o imágenes (PNG, JPG, TIFF, BMP, GIF, WebP) a la ventana, o usa
+   "Añadir archivos" / "Añadir carpeta".
+5. Elige el motor, los formatos de salida y pulsa "Procesar".
+
+Salidas (con el sufijo _ocr junto al original, o en la carpeta que elijas)
+-------
+- PDF con texto buscable: el mismo PDF (o la imagen convertida en PDF) con el texto
+  reconocido como capa invisible: se puede buscar, seleccionar y copiar.
+- Word (.docx): títulos, párrafos, listas y tablas, un salto de página por página.
+- Excel (.xlsx): hoja "Documento" con todo el contenido y una hoja por cada tabla, con
+  los números como números.
+- Markdown (.md) y texto plano (.txt).
+
+Motores
+-------
+- OCRia-nano-1: los modelos propios de LiteParse. Más preciso, reconoce tablas y detecta
+  el alfabeto de cada línea por sí solo (no hace falta elegir idioma).
+- Tesseract: incluido en el programa; usa los idiomas marcados (español + inglés).
+
+Sin internet
+------------
+- Tesseract: copia spa.traineddata y eng.traineddata en data/tessdata.
+- OCRia-nano: "Instalar OCRia-nano desde carpeta..." con una carpeta que tenga los
+  archivos del paquete (los de https://huggingface.co/llamaindex/OCRia-nano, versión
+  v1.5.0, más el archivo de ONNX Runtime de tu sistema).
+
+Modo línea de comandos
+----------------------
+  liteocr.exe --cli [--descargar] [--ocria | --tesseract]
+          [--formatos pdf,docx,xlsx,md,txt] [--salida CARPETA] archivo1.pdf foto.jpg ...
+
+Aviso de Windows
+----------------
+El programa no está firmado: si SmartScreen avisa, pulsa "Más información" >
+"Ejecutar de todas formas". No muevas liteocr.exe fuera de la carpeta: necesita pdfium.dll
+y las DLL de Visual C++ que lo acompañan.
+
+Licencias
+---------
+LiteOCR usa LiteParse (Apache-2.0), PDFium (BSD-3), Tesseract (Apache-2.0) y los datos
+de tessdata_best (Apache-2.0). OCRia-nano tiene su propia licencia, que se acepta al
+descargarlo: https://huggingface.co/llamaindex/OCRia-nano

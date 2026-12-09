@@ -1,0 +1,28 @@
+[package]
+name = "liteocr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Interfaz gráfica portable para hacer OCR a PDF e imágenes con LiteParse (OCRia-nano y Tesseract) y guardarlos como PDF con texto, Word o Excel"
+publish = false
+
+# Proyecto independiente: no forma parte del workspace de DexPdfCraft.
+[workspace]
+
+[dependencies]
+# Motor: LiteParse con Tesseract (compilado dentro) y OCRia-nano (modelos descargables).
+liteparse = { version = "=2.23.1", default-features = false, features = ["tesseract", "ocria-nano"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+rfd = "0.18"
+lopdf = { version = "0.42", default-features = false }
+docx-rs = "0.4.22"
+rust_xlsxwriter = "0.105"
+pulldown-cmark = { version = "0.13", default-features = false }
+ureq = { version = "3", features = ["platform-verifier"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
