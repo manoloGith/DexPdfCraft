@@ -1,7 +1,10 @@
 //! LiteOCR: interfaz gráfica portable para hacer OCR a PDF e imágenes con LiteParse.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod docx_layout;
 mod download;
+mod fonts;
+mod raster;
 mod office;
 mod paths;
 mod pdf_ocr;
@@ -43,12 +46,12 @@ fn main() -> eframe::Result {
     eframe::run_native("LiteOCR", options, Box::new(|cc| Ok(Box::new(App::new(cc, dirs)))))
 }
 
-/// Modo sin ventana: `liteocr --cli [--descargar] [--tesseract] [--formatos pdf,docx,xlsx,md,txt]
+/// Modo sin ventana: `liteocr --cli [--descargar] [--tesseract] [--formatos pdf,diseno,docx,xlsx,md,txt]
 /// [--salida DIR] archivos...`
 fn cli(dirs: &DataDirs, args: &[String]) -> i32 {
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     let mut engine = if download::ocria_installed().is_some() { Engine::OcriaNano } else { Engine::Tesseract };
-    let mut outputs = Outputs { pdf: true, docx: true, xlsx: true, markdown: false, text: false };
+    let mut outputs = Outputs { pdf: true, docx_layout: true, docx: false, xlsx: true, markdown: false, text: false };
     let mut out_dir = None;
     let mut files = Vec::new();
     let mut it = args.iter();
@@ -73,13 +76,23 @@ fn cli(dirs: &DataDirs, args: &[String]) -> i32 {
                     engine = Engine::OcriaNano;
                 }
             }
+            "--bloques" => {
+                // Depuración: bloques de diseño de LiteParse en JSON.
+                let f = it.next().cloned().unwrap_or_default();
+                let tess = dirs.tessdata.to_string_lossy().into_owned();
+                match rt.block_on(pipeline::debug_blocks(std::path::Path::new(&f), engine, &tess)) {
+                    Ok(j) => println!("{j}"),
+                    Err(e) => eprintln!("ERROR: {e}"),
+                }
+                return 0;
+            }
             "--tesseract" => engine = Engine::Tesseract,
             "--ocria" => engine = Engine::OcriaNano,
             "--salida" => out_dir = it.next().map(PathBuf::from),
             "--formatos" => {
                 let f = it.next().cloned().unwrap_or_default();
                 let has = |x: &str| f.split(',').any(|p| p.trim().eq_ignore_ascii_case(x));
-                outputs = Outputs { pdf: has("pdf"), docx: has("docx"), xlsx: has("xlsx"), markdown: has("md"), text: has("txt") };
+                outputs = Outputs { pdf: has("pdf"), docx_layout: has("diseno") || has("diseño"), docx: has("docx"), xlsx: has("xlsx"), markdown: has("md"), text: has("txt") };
             }
             other => files.push(PathBuf::from(other)),
         }
@@ -175,7 +188,7 @@ impl App {
             langs: vec![true; LANGUAGES.len()],
             custom_dpi: false,
             dpi: 300.0,
-            outputs: Outputs { pdf: true, docx: false, xlsx: false, markdown: false, text: false },
+            outputs: Outputs { pdf: true, docx_layout: false, docx: false, xlsx: false, markdown: false, text: false },
             out_dir: None,
             password: String::new(),
             tess_ok: Vec::new(),
@@ -525,7 +538,12 @@ impl eframe::App for App {
                 ui.separator();
                 ui.strong("Guardar como");
                 ui.checkbox(&mut self.outputs.pdf, "PDF con texto buscable (_ocr.pdf)");
-                ui.checkbox(&mut self.outputs.docx, "Documento de Word (.docx)");
+                ui.checkbox(&mut self.outputs.docx_layout, "Word con diseño (_diseño.docx)")
+                    .on_hover_text("Reproduce la distribución de cada página: columnas, posiciones, tablas, logotipos y sellos. Editable.");
+                if self.outputs.docx_layout && self.engine == Engine::Tesseract {
+                    ui.label(egui::RichText::new("Para escaneos, OCRia-nano reconoce mucho mejor la maquetación.").small().color(egui::Color32::from_rgb(200, 120, 0)));
+                }
+                ui.checkbox(&mut self.outputs.docx, "Word solo texto y tablas (.docx)");
                 ui.checkbox(&mut self.outputs.xlsx, "Hoja de Excel (.xlsx)");
                 ui.checkbox(&mut self.outputs.markdown, "Markdown (.md)");
                 ui.checkbox(&mut self.outputs.text, "Texto plano (.txt)");

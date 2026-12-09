@@ -6,7 +6,7 @@ use liteparse::config::{LiteParseConfig, OcrBackend, OutputFormat};
 use liteparse::parser::LiteParse;
 use liteparse::types::PdfInput;
 
-use crate::{office, pdf_ocr};
+use crate::{docx_layout, office, pdf_ocr};
 
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "gif", "webp"];
 
@@ -30,6 +30,8 @@ pub enum Engine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outputs {
     pub pdf: bool,
+    /// Word que reproduce la distribución de cada página (columnas, posiciones, tablas, imágenes)
+    pub docx_layout: bool,
     pub docx: bool,
     pub xlsx: bool,
     pub markdown: bool,
@@ -38,7 +40,7 @@ pub struct Outputs {
 
 impl Outputs {
     pub fn any(&self) -> bool {
-        self.pdf || self.docx || self.xlsx || self.markdown || self.text
+        self.pdf || self.docx_layout || self.docx || self.xlsx || self.markdown || self.text
     }
 }
 
@@ -84,6 +86,11 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
         output_format: OutputFormat::Markdown,
         password: s.password.clone(),
         quiet: true,
+        // Para el Word con diseño: bloques con su posición, encabezados/pies y la imagen de cada
+        // página (para recortar logotipos, sellos y fotos y medir el texto escaneado).
+        extract_blocks: s.outputs.docx_layout,
+        keep_headers_footers: s.outputs.docx_layout,
+        extract_screenshots: s.outputs.docx_layout,
         ..Default::default()
     };
     let result = LiteParse::new(config)
@@ -116,6 +123,22 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
         pdf_ocr::write_searchable_pdf(&pdf, &result.pages, &p)?;
         written.push(p);
     }
+    if s.outputs.docx_layout {
+        let p = out_dir.join(format!("{stem}_diseño.docx"));
+        let shots: Vec<Option<Vec<u8>>> = result
+            .pages
+            .iter()
+            .map(|pg| {
+                result
+                    .screenshots
+                    .iter()
+                    .find(|sh| sh.page_num as usize == pg.page_number)
+                    .map(|sh| sh.image_bytes.clone())
+            })
+            .collect();
+        docx_layout::write_layout_docx(&result.pages, &shots, &p)?;
+        written.push(p);
+    }
     if s.outputs.docx {
         let p = target("docx");
         office::write_docx(&pages_md, &p)?;
@@ -139,4 +162,39 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
     }
 
     Ok(FileReport { written, pages: result.pages.len(), ocr_items })
+}
+
+/// Depuración: los bloques de diseño de cada página, en JSON.
+pub async fn debug_blocks(input: &Path, engine: Engine, tessdata: &str) -> Result<String, String> {
+    let data = std::fs::read(input).map_err(|e| e.to_string())?;
+    let config = LiteParseConfig {
+        ocr_backend: Some(match engine {
+            Engine::OcriaNano => OcrBackend::OcriaNano,
+            Engine::Tesseract => OcrBackend::Tesseract,
+        }),
+        ocr_language: "spa+eng".into(),
+        tessdata_path: Some(tessdata.into()),
+        output_format: OutputFormat::Markdown,
+        extract_blocks: true,
+        keep_headers_footers: true,
+        quiet: true,
+        ..Default::default()
+    };
+    let r = LiteParse::new(config).parse_input(PdfInput::Bytes(data)).await.map_err(|e| e.to_string())?;
+    let pages: Vec<serde_json::Value> = r
+        .pages
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "page": p.page_number, "w": p.page_width, "h": p.page_height,
+                "blocks": p.blocks,
+                "items": p.text_items.iter().map(|t| serde_json::json!({
+                    "t": t.text, "x": t.x, "y": t.y, "w": t.width, "h": t.height,
+                    "font": t.font_name, "size": t.font_size, "weight": t.font_weight,
+                    "flags": t.font_flags, "color": t.fill_color, "conf": t.confidence,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&pages).map_err(|e| e.to_string())
 }

@@ -16,7 +16,11 @@ Salidas (con el sufijo _ocr junto al original, o en la carpeta que elijas)
 -------
 - PDF con texto buscable: el mismo PDF (o la imagen convertida en PDF) con el texto
   reconocido como capa invisible: se puede buscar, seleccionar y copiar.
-- Word (.docx): títulos, párrafos, listas y tablas, un salto de página por página.
+- Word con diseño (_diseño.docx): copia editable que respeta la distribución de cada
+  página: columnas, márgenes, letra (tipo, tamaño, negrita, color), sangrías, tablas
+  con celdas combinadas y bordes, logotipos/sellos/firmas como imágenes en su sitio, y
+  encabezado y pie con número de página. Sirve para PDF escaneados: usa OCRia-nano.
+- Word sencillo (.docx): títulos, párrafos, listas y tablas, sin maquetación.
 - Excel (.xlsx): hoja "Documento" con todo el contenido y una hoja por cada tabla, con
   los números como números.
 - Markdown (.md) y texto plano (.txt).
@@ -37,7 +41,7 @@ Sin internet
 Modo línea de comandos
 ----------------------
   liteocr.exe --cli [--descargar] [--ocria | --tesseract]
-          [--formatos pdf,docx,xlsx,md,txt] [--salida CARPETA] archivo1.pdf foto.jpg ...
+          [--formatos pdf,diseno,docx,xlsx,md,txt] [--salida CARPETA] archivo1.pdf foto.jpg ...
 
 Aviso de Windows
 ----------------

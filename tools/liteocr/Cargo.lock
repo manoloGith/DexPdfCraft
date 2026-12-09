@@ -2470,13 +2470,16 @@ version = "0.1.0"
 dependencies = [
  "docx-rs",
  "eframe",
+ "image",
  "liteparse",
  "lopdf",
  "pulldown-cmark",
  "rfd",
  "rust_xlsxwriter",
+ "serde_json",
  "tokio",
  "ureq",
+ "zip 9.9.0",
 ]
 
 [[package]]

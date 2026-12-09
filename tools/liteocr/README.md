@@ -5,7 +5,12 @@ Aplicación de escritorio portable para Windows para hacer OCR a PDF e imágenes
 
 - **PDF con texto buscable**: el PDF original (o la imagen convertida en PDF) con el texto
   reconocido como capa invisible, para buscar, seleccionar y copiar.
-- **Word** (`.docx`): títulos, párrafos, listas y tablas.
+- **Word con diseño** (`_diseño.docx`): reproduce la página tal cual y sigue siendo editable:
+  columnas, márgenes, tamaños y tipos de letra, negrita, colores, sangrías, interlineado,
+  tablas con celdas combinadas y bordes, logotipos, sellos y firmas como imágenes en su sitio,
+  y encabezado y pie de página con el número de página automático. Funciona con PDF nativos
+  y escaneados (mejor con OCRia-nano).
+- **Word** sencillo (`.docx`): títulos, párrafos, listas y tablas, sin maquetación.
 - **Excel** (`.xlsx`): una hoja con todo el contenido y una hoja por tabla, con los números como
   números.
 - Markdown y texto plano.
@@ -66,7 +71,7 @@ packaging/empaquetar.sh target/release/liteocr.exe /ruta/a/pdfium.dll LiteOCR-wi
 ## Línea de comandos
 
 ```bash
-liteocr.exe --cli [--descargar] [--ocria | --tesseract] [--formatos pdf,docx,xlsx,md,txt] [--salida DIR] archivos...
+liteocr.exe --cli [--descargar] [--ocria | --tesseract] [--formatos pdf,diseno,docx,xlsx,md,txt] [--salida DIR] archivos...
 ```
 
 ## Código
@@ -76,6 +81,9 @@ liteocr.exe --cli [--descargar] [--ocria | --tesseract] [--formatos pdf,docx,xls
 | `src/main.rs` | interfaz (egui) y modo `--cli` |
 | `src/pipeline.rs` | por archivo: imagen → PDF, OCR con LiteParse, escribir las salidas |
 | `src/pdf_ocr.rs` | capa de texto invisible sobre cada página (respeta CropBox y `/Rotate`) |
-| `src/office.rs` | Markdown de LiteParse → Word y Excel |
+| `src/office.rs` | Markdown de LiteParse → Word sencillo y Excel |
+| `src/docx_layout.rs` | Word con diseño: bloques de LiteParse → páginas, columnas, tablas e imágenes |
+| `src/raster.rs` | análisis de la imagen de la página: negrita, color, remates, líneas de tabla, gráficos |
+| `src/fonts.rs` | anchos de Times y Helvetica para estimar el tamaño de letra del texto escaneado |
 | `src/download.rs` | descarga de `tessdata_best` y de OCRia-nano (`liteparse::models::pull`) |
 | `src/paths.rs` | carpeta `data/` portable |
