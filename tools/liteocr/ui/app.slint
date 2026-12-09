@@ -1,0 +1,1453 @@
+// Interfaz de LiteOCR con el estilo Cupertino (macOS): barra lateral con los documentos y las
+// opciones de salida, visor de páginas con su barra de herramientas y un panel de
+// configuración para el motor de OCR y los modelos.
+
+import { Button, CheckBox, Switch, SpinBox, LineEdit, ListView, ProgressIndicator, Spinner, ScrollView, ComboBox, AboutSlint } from "std-widgets.slint";
+
+export struct FileRow {
+    name: string,
+    detail: string,
+    // 0 en espera, 1 procesando, 2 hecho, 3 error
+    status: int,
+    is-image: bool,
+}
+
+export struct LogLine {
+    text: string,
+    error: bool,
+}
+
+// Tabla detectada en la página visible: caja en fracciones de la página (0–1).
+export struct TableBox {
+    fx: float,
+    fy: float,
+    fw: float,
+    fh: float,
+    id: int,
+    label: string,
+}
+
+global Theme {
+    out property <color> accent: #2f6fde;
+    out property <color> accent-pressed: #2459b8;
+    out property <color> text: #1d1d1f;
+    out property <color> secondary: #6e6e73;
+    out property <color> tertiary: #9a9aa0;
+    out property <color> separator: #d6d6db;
+    out property <color> window: #f5f5f7;
+    out property <color> sidebar: #ebebef;
+    out property <color> toolbar: #f7f7f9;
+    out property <color> viewer: #e2e2e6;
+    out property <color> card: #ffffff;
+    out property <color> green: #28a745;
+    out property <color> orange: #e08600;
+    out property <color> red: #e0362c;
+}
+
+// Botón de icono de barra de herramientas.
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <string> tip;
+    in property <length> size: 17px;
+    callback clicked();
+    width: 30px;
+    height: 28px;
+    border-radius: 6px;
+    background: !root.enabled ? transparent : root.active ? #00000017 : ta.pressed ? #0000001f : ta.has-hover ? #0000000d : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    animate background { duration: 100ms; }
+    Image {
+        source: root.icon;
+        width: root.size;
+        height: root.size;
+        colorize: root.enabled ? (root.active ? Theme.accent : #3a3a3c) : #b8b8be;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if ta.has-hover && root.tip != "" && root.enabled : Rectangle {
+        y: root.height + 6px;
+        x: (root.width - self.width) / 2;
+        width: tiptext.preferred-width + 14px;
+        height: 22px;
+        border-radius: 5px;
+        background: #3a3a3cf0;
+        z: 100;
+        tiptext := Text {
+            text: root.tip;
+            color: white;
+            font-size: 11px;
+        }
+    }
+}
+
+// Herramienta de recuadro: se arrastra sobre la página y al soltar se avisa con el
+// recuadro en fracciones del ancho y del alto.
+component RegionTool inherits TouchArea {
+    callback done(float, float, float, float);
+    property <bool> dragging;
+    property <length> sx;
+    property <length> sy;
+    property <length> ex;
+    property <length> ey;
+    mouse-cursor: crosshair;
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+            self.sx = clamp(self.mouse-x, 0, self.width);
+            self.sy = clamp(self.mouse-y, 0, self.height);
+            self.ex = self.sx;
+            self.ey = self.sy;
+            self.dragging = true;
+        }
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging) {
+            self.dragging = false;
+            if (abs(self.ex - self.sx) > 6px && abs(self.ey - self.sy) > 6px) {
+                self.done(min(self.sx, self.ex) / self.width, min(self.sy, self.ey) / self.height,
+                    abs(self.ex - self.sx) / self.width, abs(self.ey - self.sy) / self.height);
+            }
+        }
+    }
+    moved => {
+        if (self.dragging) {
+            self.ex = clamp(self.mouse-x, 0, self.width);
+            self.ey = clamp(self.mouse-y, 0, self.height);
+        }
+    }
+    Rectangle {
+        background: #2f6fde08;
+    }
+    if root.dragging : Rectangle {
+        x: min(root.sx, root.ex);
+        y: min(root.sy, root.ey);
+        width: abs(root.ex - root.sx);
+        height: abs(root.ey - root.sy);
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        background: #2f6fde22;
+    }
+}
+
+// Botón pequeño con texto para dentro de tarjetas.
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 26px;
+    width: max(64px, label.preferred-width + 22px);
+    border-radius: 6px;
+    background: !root.enabled ? #e9e9ec : root.primary ? (ta.pressed ? Theme.accent-pressed : Theme.accent) : (ta.pressed ? #e4e4e8 : #ffffff);
+    border-width: root.primary ? 0 : 1px;
+    border-color: #cfcfd4;
+    drop-shadow-blur: root.primary ? 0 : 1px;
+    drop-shadow-color: #0000000f;
+    drop-shadow-offset-y: 0.5px;
+    label := Text {
+        text: root.text;
+        color: !root.enabled ? #a5a5aa : root.primary ? white : Theme.text;
+        font-size: 12px;
+        font-weight: root.primary ? 600 : 400;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Botón principal grande (Procesar).
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 34px;
+    border-radius: 8px;
+    background: !root.enabled ? #c9d6ee : ta.pressed ? Theme.accent-pressed : ta.has-hover ? #3a78e6 : Theme.accent;
+    drop-shadow-blur: root.enabled ? 3px : 0;
+    drop-shadow-color: #2f6fde40;
+    drop-shadow-offset-y: 1px;
+    accessible-role: button;
+    accessible-label: root.text;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        Image {
+            y: (parent.height - self.height) / 2;
+            source: @image-url("icons/play.svg");
+            width: 13px;
+            height: 13px;
+            colorize: white;
+        }
+        Text {
+            text: root.text;
+            color: white;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Título de sección en mayúsculas, como en Ajustes de macOS.
+component SectionTitle inherits Text {
+    color: Theme.secondary;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+}
+
+// Tarjeta blanca con esquinas redondeadas que agrupa filas.
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: #e1e1e6;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: #0000000a;
+    drop-shadow-offset-y: 1px;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: #ececf0;
+}
+
+// Fila de ajuste: etiqueta a la izquierda, control a la derecha.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    padding-left: 14px;
+    padding-right: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 12px;
+    alignment: stretch;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            color: Theme.secondary;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+component StatusDot inherits HorizontalLayout {
+    in property <bool> ok;
+    in property <string> text;
+    spacing: 6px;
+    alignment: end;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.ok ? Theme.green : Theme.orange;
+    }
+    Text {
+        text: root.text;
+        color: Theme.secondary;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+// Fila de la lista de documentos.
+component FileItem inherits Rectangle {
+    in property <FileRow> file;
+    in property <bool> selected;
+    in property <bool> busy;
+    callback select();
+    callback remove();
+    height: 52px;
+    border-radius: 7px;
+    background: root.selected ? Theme.accent : ta.has-hover ? #00000009 : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 9px;
+        Rectangle {
+            width: 30px;
+            Rectangle {
+                width: 28px;
+                height: 34px;
+                border-radius: 4px;
+                background: root.selected ? #ffffff2e : (root.file.is-image ? #e7f3e8 : #fbe9e7);
+                Image {
+                    source: root.file.is-image ? @image-url("icons/photo.svg") : @image-url("icons/doc.svg");
+                    width: 17px;
+                    height: 17px;
+                    colorize: root.selected ? white : (root.file.is-image ? #2f9e44 : #d9480f);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.file.name;
+                overflow: elide;
+                color: root.selected ? white : Theme.text;
+                font-size: 13px;
+                font-weight: 500;
+            }
+            Text {
+                text: root.file.detail;
+                overflow: elide;
+                font-size: 11px;
+                color: root.selected ? #ffffffd0 : root.file.status == 3 ? Theme.red : root.file.status == 2 ? Theme.secondary : Theme.tertiary;
+            }
+        }
+        Rectangle {
+            width: 22px;
+            if root.file.status == 1 : Spinner {
+                width: 16px;
+                height: 16px;
+                indeterminate: true;
+            }
+            if root.file.status == 2 && !(ta.has-hover && !root.busy) : Image {
+                source: @image-url("icons/check.svg");
+                width: 15px;
+                height: 15px;
+                colorize: root.selected ? white : Theme.green;
+            }
+            if root.file.status == 3 && !(ta.has-hover && !root.busy) : Image {
+                source: @image-url("icons/warning.svg");
+                width: 15px;
+                height: 15px;
+                colorize: root.selected ? white : Theme.red;
+            }
+            if ta.has-hover && !root.busy && root.file.status != 1 : Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: xa.has-hover ? (root.selected ? #ffffff40 : #00000014) : transparent;
+                Image {
+                    source: @image-url("icons/xmark.svg");
+                    width: 12px;
+                    height: 12px;
+                    colorize: root.selected ? white : Theme.secondary;
+                }
+                xa := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.remove(); }
+                }
+            }
+        }
+    }
+}
+
+// Panel de configuración (hoja modal centrada).
+component SettingsSheet inherits Rectangle {
+    in-out property <int> engine;
+    in-out property <bool> lang-spa;
+    in-out property <bool> lang-eng;
+    in-out property <bool> dpi-auto;
+    in-out property <int> dpi;
+    in-out property <string> password;
+    in property <bool> ocria-ok;
+    in property <string> ocria-status;
+    in property <bool> spa-ok;
+    in property <bool> eng-ok;
+    in property <bool> downloading;
+    in property <string> download-text;
+    in property <float> download-progress;
+    in property <bool> busy;
+    in property <string> data-dir;
+    callback close();
+    callback download-models();
+    callback install-ocria-folder();
+    callback open-data-dir();
+
+    background: #00000038;
+    // Captura los clics de fuera para que no lleguen a la ventana.
+    TouchArea { }
+
+    sheet := Rectangle {
+        width: min(600px, root.width - 60px);
+        height: min(660px, root.height - 50px);
+        y: 24px;
+        border-radius: 12px;
+        background: Theme.window;
+        border-width: 1px;
+        border-color: #c9c9ce;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000045;
+        drop-shadow-offset-y: 10px;
+        clip: true;
+
+        VerticalLayout {
+            // Cabecera
+            Rectangle {
+                height: 50px;
+                background: Theme.toolbar;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 14px;
+                    Text {
+                        text: "Configuración";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        SmallButton {
+                            text: "Listo";
+                            primary: true;
+                            clicked => { root.close(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+            sv := ScrollView {
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding: 20px;
+                    spacing: 8px;
+
+                    SectionTitle { text: "MOTOR DE OCR"; }
+                    Card {
+                        VerticalLayout {
+                            SettingRow {
+                                label: "Motor";
+                                hint: root.engine == 0 ? "Más preciso: reconoce tablas y maquetación y detecta el idioma solo." : "Más ligero. Usa los idiomas marcados.";
+                                ComboBox {
+                                    width: 230px;
+                                    enabled: !root.busy;
+                                    model: ["OCRia-nano-1 (recomendado)", "Tesseract"];
+                                    current-index <=> root.engine;
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                label: "Idiomas";
+                                hint: "Solo para Tesseract";
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    CheckBox {
+                                        text: "Español";
+                                        enabled: root.engine == 1 && !root.busy;
+                                        checked <=> root.lang-spa;
+                                    }
+                                    CheckBox {
+                                        text: "Inglés";
+                                        enabled: root.engine == 1 && !root.busy;
+                                        checked <=> root.lang-eng;
+                                    }
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                label: "Resolución automática";
+                                hint: "250 ppp con OCRia-nano, 150 con Tesseract";
+                                Switch {
+                                    enabled: !root.busy;
+                                    checked <=> root.dpi-auto;
+                                }
+                            }
+                            if !root.dpi-auto : Divider { }
+                            if !root.dpi-auto : SettingRow {
+                                label: "Resolución (ppp)";
+                                SpinBox {
+                                    width: 110px;
+                                    enabled: !root.busy;
+                                    minimum: 72;
+                                    maximum: 600;
+                                    step-size: 25;
+                                    value <=> root.dpi;
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                label: "Contraseña del PDF";
+                                hint: "Para abrir PDF protegidos";
+                                LineEdit {
+                                    width: 200px;
+                                    input-type: InputType.password;
+                                    placeholder-text: "Ninguna";
+                                    text <=> root.password;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "MODELOS Y DATOS"; }
+                    Card {
+                        VerticalLayout {
+                            SettingRow {
+                                label: "OCRia-nano-1";
+                                hint: "Modelos de LiteParse y ONNX Runtime (unos 70 MB)";
+                                StatusDot {
+                                    ok: root.ocria-ok;
+                                    text: root.ocria-status;
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                label: "Tesseract: español";
+                                StatusDot {
+                                    ok: root.spa-ok;
+                                    text: root.spa-ok ? "Instalado" : "Falta";
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                label: "Tesseract: inglés";
+                                StatusDot {
+                                    ok: root.eng-ok;
+                                    text: root.eng-ok ? "Instalado" : "Falta";
+                                }
+                            }
+                            if root.downloading : Divider { }
+                            if root.downloading : VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+                                Text {
+                                    text: root.download-text;
+                                    font-size: 12px;
+                                    color: Theme.secondary;
+                                    overflow: elide;
+                                }
+                                ProgressIndicator {
+                                    height: 6px;
+                                    progress: max(0, root.download-progress);
+                                    indeterminate: root.download-progress < 0;
+                                }
+                            }
+                            Divider { }
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                alignment: start;
+                                SmallButton {
+                                    text: (root.ocria-ok && root.spa-ok && root.eng-ok) ? "Modelos descargados" : "Descargar modelos";
+                                    primary: !(root.ocria-ok && root.spa-ok && root.eng-ok);
+                                    enabled: !root.downloading && !root.busy && !(root.ocria-ok && root.spa-ok && root.eng-ok);
+                                    clicked => { root.download-models(); }
+                                }
+                                SmallButton {
+                                    text: "Instalar OCRia-nano desde carpeta…";
+                                    enabled: !root.downloading && !root.busy;
+                                    clicked => { root.install-ocria-folder(); }
+                                }
+                                SmallButton {
+                                    text: "Abrir carpeta de datos";
+                                    clicked => { root.open-data-dir(); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Carpeta de datos: " + root.data-dir;
+                        font-size: 11px;
+                        color: Theme.tertiary;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle { height: 10px; }
+                    SectionTitle { text: "ACERCA DE"; }
+                    Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Image {
+                                    source: @image-url("icons/app.svg");
+                                    width: 40px;
+                                    height: 40px;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: "LiteOCR";
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                    }
+                                    Text {
+                                        text: "OCR de PDF e imágenes con LiteParse (OCRia-nano y Tesseract).";
+                                        font-size: 12px;
+                                        color: Theme.secondary;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            AboutSlint {
+                                height: 110px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "LiteOCR";
+    icon: @image-url("icons/app.svg");
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Theme.window;
+    default-font-size: 13px;
+
+    // Documentos
+    in property <[FileRow]> files;
+    in-out property <int> selected: -1;
+    in property <int> pending-count;
+    in property <bool> busy;
+    in property <float> job-progress;
+    in property <string> job-text;
+    in property <bool> drop-hover;
+
+    // Visor
+    in property <image> page-image;
+    in property <float> page-w-pt: 595;
+    in property <float> page-h-pt: 842;
+    in property <int> page: 1;
+    in property <int> pages: 0;
+    in property <bool> rendering;
+    in-out property <float> zoom: 1.0;
+    in-out property <bool> fit-width: true;
+    in property <[TableBox]> tables;
+    in property <bool> analyzing;
+    in property <bool> analyzed;
+
+    // Salidas
+    in-out property <bool> out-pdf: true;
+    in-out property <bool> out-layout: true;
+    in-out property <bool> out-docx;
+    in-out property <bool> out-xlsx;
+    in-out property <bool> out-md;
+    in-out property <bool> out-txt;
+    in property <string> out-dir-text: "Junto a cada original";
+    in property <bool> out-dir-custom;
+
+    // Configuración
+    in-out property <bool> settings-open;
+    in-out property <int> engine: 0;
+    in-out property <bool> lang-spa: true;
+    in-out property <bool> lang-eng: true;
+    in-out property <bool> dpi-auto: true;
+    in-out property <int> dpi: 300;
+    in-out property <string> password;
+    in property <bool> ocria-ok;
+    in property <string> ocria-status: "No descargado";
+    in property <bool> spa-ok;
+    in property <bool> eng-ok;
+    in property <bool> downloading;
+    in property <string> download-text;
+    in property <float> download-progress: -1;
+    in property <string> data-dir;
+
+    // Registro y estado
+    in property <[LogLine]> log-lines;
+    in-out property <bool> show-log;
+    // herramienta de recuadro: arrastrar sobre la página para buscar una tabla dentro
+    in-out property <bool> draw-mode;
+    in property <string> status-text;
+
+    callback add-files();
+    callback add-folder();
+    callback remove-file(int);
+    callback clear-files();
+    callback select-file(int);
+    callback goto-page(int);
+    callback zoom-changed(float);
+    callback process();
+    callback analyze();
+    callback export-table(int);
+    callback delete-table(int);
+    // recuadro marcado sobre la página, en fracciones del ancho y del alto
+    callback region-selected(float, float, float, float);
+    callback choose-out-dir();
+    callback reset-out-dir();
+    callback open-out-dir();
+    callback download-models();
+    callback install-ocria-folder();
+    callback open-data-dir();
+    callback clear-log();
+    callback open-result();
+
+    // Motivo por el que no se puede procesar (vacío: se puede).
+    property <bool> any-output: out-pdf || out-layout || out-docx || out-xlsx || out-md || out-txt;
+    property <string> why-not: busy ? "" : downloading ? "Espera a que terminen las descargas"
+        : pending-count == 0 ? "Añade archivos PDF o imágenes"
+        : !any-output ? "Elige al menos un formato de salida"
+        : engine == 0 && !ocria-ok ? "Descarga OCRia-nano en Configuración"
+        : engine == 1 && !lang-spa && !lang-eng ? "Elige un idioma en Configuración"
+        : engine == 1 && lang-spa && !spa-ok ? "Descarga el español en Configuración"
+        : engine == 1 && lang-eng && !eng-ok ? "Descarga el inglés en Configuración"
+        : "";
+    property <bool> can-analyze: !busy && !analyzing && !downloading && selected >= 0 && pages > 0
+        && (engine == 0 ? ocria-ok : (lang-spa && spa-ok) || (lang-eng && eng-ok));
+
+    // Escala del visor: 100 % = tamaño real de la página en pantalla (96 px por pulgada).
+    property <length> pt: 1px * 96 / 72;
+    property <length> page-w: page-w-pt * pt * zoom;
+    property <length> page-h: page-h-pt * pt * zoom;
+
+    public function scroll-log-end() {
+        log-view.content-y = min(0px, log-view.visible-height - log-view.content-height);
+    }
+
+    function set-zoom(z: float) {
+        root.fit-width = false;
+        root.zoom = max(0.1, min(5.0, z));
+        root.zoom-changed(root.zoom);
+    }
+    function apply-fit-width() {
+        root.fit-width = true;
+        root.zoom = max(0.1, min(5.0, (flick.width - 64px) / (page-w-pt * pt)));
+        root.zoom-changed(root.zoom);
+    }
+    function apply-fit-page() {
+        root.set-zoom(min((flick.width - 64px) / (page-w-pt * pt), (flick.height - 56px) / (page-h-pt * pt)));
+    }
+    public function refit() {
+        if (root.fit-width) {
+            root.apply-fit-width();
+        }
+    }
+
+    HorizontalLayout {
+        // ------------------------------------------------------------------ barra lateral
+        Rectangle {
+            width: 280px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 8px;
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    padding-left: 16px;
+                    padding-right: 10px;
+                    spacing: 2px;
+                    Text {
+                        text: "Documentos";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        icon: @image-url("icons/plus.svg");
+                        tip: "Añadir archivos";
+                        enabled: !root.busy;
+                        clicked => { root.add-files(); }
+                    }
+                    IconButton {
+                        icon: @image-url("icons/folder.svg");
+                        tip: "Añadir carpeta";
+                        enabled: !root.busy;
+                        clicked => { root.add-folder(); }
+                    }
+                    IconButton {
+                        icon: @image-url("icons/trash.svg");
+                        tip: "Vaciar la lista";
+                        enabled: !root.busy && root.files.length > 0;
+                        clicked => { root.clear-files(); }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    if root.files.length == 0 : VerticalLayout {
+                        padding: 22px;
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            text: "Sin documentos";
+                            horizontal-alignment: center;
+                            color: Theme.secondary;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Arrastra aquí PDF o imágenes, o pulsa +";
+                            horizontal-alignment: center;
+                            color: Theme.tertiary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    ListView {
+                        for f[i] in root.files : HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-bottom: 2px;
+                            FileItem {
+                                file: f;
+                                selected: i == root.selected;
+                                busy: root.busy;
+                                select => { root.select-file(i); }
+                                remove => { root.remove-file(i); }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    vertical-stretch: 0;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    SectionTitle {
+                        text: "GUARDAR COMO";
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 3px;
+                            CheckBox {
+                                text: "PDF con texto buscable";
+                                enabled: !root.busy;
+                                checked <=> root.out-pdf;
+                            }
+                            CheckBox {
+                                text: "Word con diseño";
+                                enabled: !root.busy;
+                                checked <=> root.out-layout;
+                            }
+                            CheckBox {
+                                text: "Word solo texto y tablas";
+                                enabled: !root.busy;
+                                checked <=> root.out-docx;
+                            }
+                            CheckBox {
+                                text: "Excel (.xlsx)";
+                                enabled: !root.busy;
+                                checked <=> root.out-xlsx;
+                            }
+                            HorizontalLayout {
+                                spacing: 14px;
+                                CheckBox {
+                                    text: "Markdown";
+                                    enabled: !root.busy;
+                                    checked <=> root.out-md;
+                                }
+                                CheckBox {
+                                    text: "Texto";
+                                    enabled: !root.busy;
+                                    checked <=> root.out-txt;
+                                }
+                            }
+                        }
+                    }
+                    if root.out-layout && root.engine == 1 : Text {
+                        text: "Para escaneos, OCRia-nano reconoce mucho mejor la maquetación.";
+                        font-size: 11px;
+                        color: Theme.orange;
+                        wrap: word-wrap;
+                    }
+                    SectionTitle {
+                        text: "CARPETA DE SALIDA";
+                    }
+                    Card {
+                        height: 38px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 2px;
+                            Text {
+                                text: root.out-dir-text;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                color: Theme.text;
+                                font-size: 12px;
+                                horizontal-stretch: 1;
+                            }
+                            if root.out-dir-custom : IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: @image-url("icons/xmark.svg");
+                                tip: "Junto a cada original";
+                                size: 13px;
+                                enabled: !root.busy;
+                                clicked => { root.reset-out-dir(); }
+                            }
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: @image-url("icons/folder.svg");
+                                tip: "Elegir carpeta";
+                                enabled: !root.busy;
+                                clicked => { root.choose-out-dir(); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 4px; }
+                    PrimaryButton {
+                        text: root.busy ? "Procesando…" : "Procesar";
+                        enabled: root.why-not == "" && !root.busy;
+                        clicked => { root.process(); }
+                    }
+                    if root.busy : VerticalLayout {
+                        spacing: 4px;
+                        ProgressIndicator {
+                            height: 5px;
+                            progress: root.job-progress;
+                        }
+                        Text {
+                            text: root.job-text;
+                            font-size: 11px;
+                            color: Theme.secondary;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if !root.busy && root.why-not != "" : Text {
+                        text: root.why-not;
+                        font-size: 11px;
+                        color: Theme.secondary;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: #d2d2d7;
+            }
+        }
+
+        // ------------------------------------------------------------------ zona principal
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            // Barra de herramientas
+            Rectangle {
+                height: 52px;
+                background: Theme.toolbar;
+                z: 10;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 120px;
+                        Text {
+                            text: root.selected >= 0 && root.selected < root.files.length ? root.files[root.selected].name : "LiteOCR";
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.pages > 0 ? (root.pages == 1 ? "1 página" : root.pages + " páginas") + (root.analyzed ? (root.tables.length > 0 ? " · tablas marcadas en azul" : "") : "") : "OCR de PDF e imágenes";
+                            font-size: 11px;
+                            color: Theme.secondary;
+                            overflow: elide;
+                        }
+                    }
+                    // Páginas
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        spacing: 2px;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/chevron-left.svg");
+                            tip: "Página anterior";
+                            enabled: root.page > 1;
+                            clicked => { root.goto-page(root.page - 1); }
+                        }
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 74px;
+                            height: 24px;
+                            border-radius: 6px;
+                            background: #ffffff;
+                            border-width: 1px;
+                            border-color: #d4d4d9;
+                            Text {
+                                text: root.pages > 0 ? root.page + " de " + root.pages : "—";
+                                font-size: 12px;
+                                color: Theme.text;
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/chevron-right.svg");
+                            tip: "Página siguiente";
+                            enabled: root.page < root.pages;
+                            clicked => { root.goto-page(root.page + 1); }
+                        }
+                    }
+                    Rectangle {
+                        width: 1px;
+                        height: 22px;
+                        y: (parent.height - self.height) / 2;
+                        background: Theme.separator;
+                    }
+                    // Zoom
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        spacing: 2px;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/minus.svg");
+                            tip: "Reducir";
+                            enabled: root.pages > 0;
+                            clicked => { root.set-zoom(root.zoom / 1.25); }
+                        }
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 52px;
+                            height: 24px;
+                            Text {
+                                text: round(root.zoom * 100) + " %";
+                                font-size: 12px;
+                                color: Theme.text;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.set-zoom(1.0); }
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/plus.svg");
+                            tip: "Ampliar";
+                            enabled: root.pages > 0;
+                            clicked => { root.set-zoom(root.zoom * 1.25); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/fit-width.svg");
+                            tip: "Ajustar al ancho";
+                            active: root.fit-width;
+                            enabled: root.pages > 0;
+                            clicked => { root.apply-fit-width(); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/fit-page.svg");
+                            tip: "Página completa";
+                            enabled: root.pages > 0;
+                            clicked => { root.apply-fit-page(); }
+                        }
+                    }
+                    Rectangle {
+                        width: 1px;
+                        height: 22px;
+                        y: (parent.height - self.height) / 2;
+                        background: Theme.separator;
+                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        alignment: center;
+                        spacing: 2px;
+                        Rectangle {
+                            width: 30px;
+                            if root.analyzing : Spinner {
+                                width: 18px;
+                                height: 18px;
+                                indeterminate: true;
+                            }
+                            if !root.analyzing : IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: @image-url("icons/table-search.svg");
+                                tip: "Detectar tablas en este documento";
+                                enabled: root.can-analyze;
+                                clicked => { root.analyze(); }
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/select-rect.svg");
+                            tip: root.draw-mode ? "Arrastra sobre la página (Esc para salir)" : "Marcar un recuadro y buscar una tabla dentro";
+                            active: root.draw-mode;
+                            enabled: root.draw-mode || (!root.busy && !root.downloading && root.selected >= 0 && root.pages > 0);
+                            clicked => {
+                                root.draw-mode = !root.draw-mode;
+                                keys.focus();
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/list.svg");
+                            tip: "Registro";
+                            active: root.show-log;
+                            clicked => { root.show-log = !root.show-log; }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/gear.svg");
+                            tip: "Configuración";
+                            clicked => { root.settings-open = true; }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+            }
+
+            // Visor
+            viewer := Rectangle {
+                vertical-stretch: 1;
+                background: Theme.viewer;
+                clip: true;
+
+                keys := FocusScope {
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape && root.draw-mode) {
+                            root.draw-mode = false;
+                            return accept;
+                        }
+                        if (event.text == Key.RightArrow || event.text == Key.PageDown) {
+                            if (root.page < root.pages) { root.goto-page(root.page + 1); }
+                            return accept;
+                        }
+                        if (event.text == Key.LeftArrow || event.text == Key.PageUp) {
+                            if (root.page > 1) { root.goto-page(root.page - 1); }
+                            return accept;
+                        }
+                        if (event.text == "+" || event.text == "=") {
+                            root.set-zoom(root.zoom * 1.25);
+                            return accept;
+                        }
+                        if (event.text == "-") {
+                            root.set-zoom(root.zoom / 1.25);
+                            return accept;
+                        }
+                        if (event.text == "0") {
+                            root.apply-fit-width();
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    flick := Flickable {
+                        interactive: !root.draw-mode;
+                        content-width: max(self.width, root.page-w + 64px);
+                        content-height: max(self.height, root.page-h + 56px);
+                        changed width => { root.refit(); }
+
+                        // Control + rueda: zoom.
+                        TouchArea {
+                            width: flick.content-width;
+                            height: flick.content-height;
+                            clicked => { keys.focus(); }
+                            scroll-event(e) => {
+                                if (e.modifiers.control) {
+                                    root.set-zoom(root.zoom * (e.delta-y > 0 ? 1.1 : 1 / 1.1));
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+
+                        if root.pages > 0 : Rectangle {
+                            x: (flick.content-width - self.width) / 2;
+                            y: 28px;
+                            width: root.page-w;
+                            height: root.page-h;
+                            background: white;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-color: #00000033;
+                            drop-shadow-offset-y: 3px;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.page-image;
+                                image-fit: fill;
+                                image-rendering: smooth;
+                            }
+                            for t in root.tables : Rectangle {
+                                x: t.fx * parent.width - 3px;
+                                y: t.fy * parent.height - 3px;
+                                width: t.fw * parent.width + 6px;
+                                height: t.fh * parent.height + 6px;
+                                border-radius: 4px;
+                                border-width: 1.5px;
+                                border-color: tarea.has-hover || badge-area.has-hover ? Theme.accent : #2f6fdeb0;
+                                background: tarea.has-hover || badge-area.has-hover ? #2f6fde1c : #2f6fde0c;
+                                animate background, border-color { duration: 120ms; }
+                                tarea := TouchArea { }
+                                // Insignias: exportar solo esta tabla y quitarla.
+                                HorizontalLayout {
+                                    x: 0;
+                                    width: parent.width;
+                                    y: -self.height - 4px;
+                                    height: 24px;
+                                    spacing: 4px;
+                                    alignment: end;
+                                Rectangle {
+                                    width: badge-row.preferred-width + 16px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: badge-area.pressed ? Theme.accent-pressed : Theme.accent;
+                                    drop-shadow-blur: 4px;
+                                    drop-shadow-color: #0000002e;
+                                    drop-shadow-offset-y: 1px;
+                                    badge-row := HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 5px;
+                                        Image {
+                                            y: (parent.height - self.height) / 2;
+                                            source: @image-url("icons/export.svg");
+                                            width: 13px;
+                                            height: 13px;
+                                            colorize: white;
+                                        }
+                                        Text {
+                                            text: "Exportar " + t.label;
+                                            color: white;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    badge-area := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.export-table(t.id); }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: del-area.pressed ? #c42b22 : del-area.has-hover ? Theme.red : #ffffff;
+                                    border-width: 1px;
+                                    border-color: del-area.has-hover ? Theme.red : #00000022;
+                                    drop-shadow-blur: 4px;
+                                    drop-shadow-color: #0000002e;
+                                    drop-shadow-offset-y: 1px;
+                                    accessible-role: button;
+                                    accessible-label: "Quitar " + t.label;
+                                    animate background { duration: 100ms; }
+                                    Image {
+                                        source: @image-url("icons/xmark.svg");
+                                        width: 13px;
+                                        height: 13px;
+                                        colorize: del-area.has-hover ? white : #3a3a3c;
+                                    }
+                                    del-area := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.delete-table(t.id); }
+                                    }
+                                }
+                                }
+                            }
+                            // Herramienta de recuadro.
+                            if root.draw-mode : RegionTool {
+                                done(fx, fy, fw, fh) => { root.region-selected(fx, fy, fw, fh); }
+                            }
+                        }
+                    }
+                }
+
+                if root.rendering && root.pages > 0 : Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 14px;
+                    width: 120px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #ffffffe8;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: #00000022;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        alignment: center;
+                        Spinner {
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            indeterminate: true;
+                        }
+                        Text {
+                            text: "Cargando…";
+                            font-size: 12px;
+                            color: Theme.secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Sin documento: invitación a arrastrar.
+                if root.pages == 0 : VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Rectangle {
+                        height: 120px;
+                        Rectangle {
+                            width: 320px;
+                            height: 120px;
+                            border-radius: 14px;
+                            border-width: 2px;
+                            border-color: root.drop-hover ? Theme.accent : #c3c3c9;
+                            background: root.drop-hover ? #2f6fde14 : #ffffff55;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                Image {
+                                    source: @image-url("icons/arrow-down-doc.svg");
+                                    height: 30px;
+                                    colorize: root.drop-hover ? Theme.accent : #8e8e93;
+                                }
+                                Text {
+                                    text: root.files.length == 0 ? "Arrastra aquí PDF o imágenes" : "Selecciona un documento";
+                                    horizontal-alignment: center;
+                                    font-size: 14px;
+                                    color: Theme.secondary;
+                                }
+                            }
+                        }
+                    }
+                    if root.files.length == 0 : HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Añadir archivos…";
+                            clicked => { root.add-files(); }
+                        }
+                    }
+                }
+                if root.drop-hover && root.pages > 0 : Rectangle {
+                    border-width: 3px;
+                    border-color: Theme.accent;
+                    background: #2f6fde10;
+                }
+            }
+
+            // Registro
+            Rectangle {
+                visible: root.show-log;
+                height: root.show-log ? 170px : 0px;
+                background: #fbfbfc;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+                VerticalLayout {
+                    padding-top: 6px;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        Text {
+                            text: "Registro";
+                            font-weight: 600;
+                            font-size: 12px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        SmallButton {
+                            text: "Limpiar";
+                            clicked => { root.clear-log(); }
+                        }
+                    }
+                    log-view := ListView {
+                        for line in root.log-lines : Text {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: line.text;
+                            font-family: "Consolas";
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            color: line.error ? Theme.red : Theme.text;
+                        }
+                    }
+                }
+            }
+
+            // Barra de estado
+            Rectangle {
+                height: 26px;
+                background: Theme.toolbar;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.separator;
+                }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    Text {
+                        text: root.status-text;
+                        font-size: 11px;
+                        color: Theme.secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.engine == 0 ? "OCRia-nano-1" : "Tesseract";
+                        font-size: 11px;
+                        color: Theme.tertiary;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.settings-open : SettingsSheet {
+        engine <=> root.engine;
+        lang-spa <=> root.lang-spa;
+        lang-eng <=> root.lang-eng;
+        dpi-auto <=> root.dpi-auto;
+        dpi <=> root.dpi;
+        password <=> root.password;
+        ocria-ok: root.ocria-ok;
+        ocria-status: root.ocria-status;
+        spa-ok: root.spa-ok;
+        eng-ok: root.eng-ok;
+        downloading: root.downloading;
+        download-text: root.download-text;
+        download-progress: root.download-progress;
+        busy: root.busy;
+        data-dir: root.data-dir;
+        close => { root.settings-open = false; }
+        download-models => { root.download-models(); }
+        install-ocria-folder => { root.install-ocria-folder(); }
+        open-data-dir => { root.open-data-dir(); }
+    }
+}

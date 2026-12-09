@@ -6,6 +6,8 @@ use liteparse::config::{LiteParseConfig, OcrBackend, OutputFormat};
 use liteparse::parser::LiteParse;
 use liteparse::types::PdfInput;
 
+use crate::raster::Bx;
+use crate::tables::{self, Grid};
 use crate::{docx_layout, office, pdf_ocr};
 
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "gif", "webp"];
@@ -62,6 +64,25 @@ pub struct FileReport {
     pub written: Vec<PathBuf>,
     pub pages: usize,
     pub ocr_items: usize,
+    pub analysis: Analysis,
+}
+
+/// Tablas encontradas, para el visor: dónde está cada trozo y la tabla completa a la que
+/// pertenece (una tabla que sigue tras un salto de página es una sola).
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    pub pages: Vec<PageTables>,
+    pub tables: Vec<Grid>,
+    /// páginas analizadas (palabras y bloques), para buscar tablas en un recuadro
+    pub parsed: Vec<liteparse::types::ParsedPage>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PageTables {
+    pub width: f32,
+    pub height: f32,
+    /// caja del trozo en la página (pt) e índice en `Analysis::tables`
+    pub boxes: Vec<(Bx, usize)>,
 }
 
 pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
@@ -86,17 +107,52 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
         output_format: OutputFormat::Markdown,
         password: s.password.clone(),
         quiet: true,
-        // Para el Word con diseño: bloques con su posición, encabezados/pies y la imagen de cada
-        // página (para recortar logotipos, sellos y fotos y medir el texto escaneado).
-        extract_blocks: s.outputs.docx_layout,
+        // Bloques con su posición: para las tablas (visor y exportación) y para el Word con
+        // diseño, que además usa los encabezados/pies y la imagen de cada página (para recortar
+        // logotipos, sellos y fotos y medir el texto escaneado).
+        extract_blocks: true,
         keep_headers_footers: s.outputs.docx_layout,
         extract_screenshots: s.outputs.docx_layout,
         ..Default::default()
     };
-    let result = LiteParse::new(config)
+    let mut result = LiteParse::new(config)
         .parse_input(PdfInput::Bytes(pdf.clone()))
         .await
         .map_err(|e| e.to_string())?;
+
+    // Tablas sin bordes y tablas que continúan en la página siguiente.
+    for p in &mut result.pages {
+        tables::improve_page(p);
+    }
+    let logical = tables::logical_tables(&result.pages);
+    let mut analysis = Analysis {
+        pages: result
+            .pages
+            .iter()
+            .map(|p| PageTables { width: p.page_width, height: p.page_height, boxes: Vec::new() })
+            .collect(),
+        tables: logical.iter().map(|t| t.grid.clone()).collect(),
+        parsed: Vec::new(),
+    };
+    for (ti, t) in logical.iter().enumerate() {
+        for &(pi, bi) in &t.parts {
+            let bb = result.pages[pi].blocks.as_ref().and_then(|b| b.get(bi)).and_then(|b| b.bbox.as_ref());
+            if let Some(bb) = bb {
+                analysis.pages[pi].boxes.push((Bx::new(bb.x, bb.y, bb.width, bb.height), ti));
+            }
+        }
+    }
+    let ocr_items = result
+        .pages
+        .iter()
+        .flat_map(|p| &p.text_items)
+        .filter(|i| i.confidence.is_some())
+        .count();
+    analysis.parsed = result.pages.clone();
+    if !s.outputs.any() {
+        // Solo análisis (para el visor).
+        return Ok(FileReport { written: Vec::new(), pages: result.pages.len(), ocr_items, analysis });
+    }
 
     let out_dir = match &s.out_dir {
         Some(d) => d.clone(),
@@ -110,12 +166,6 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
     let target = |ext: &str| out_dir.join(format!("{stem}_ocr.{ext}"));
 
     let pages_md: Vec<String> = result.pages.iter().map(|p| p.markdown.clone()).collect();
-    let ocr_items = result
-        .pages
-        .iter()
-        .flat_map(|p| &p.text_items)
-        .filter(|i| i.confidence.is_some())
-        .count();
     let mut written = Vec::new();
 
     if s.outputs.pdf {
@@ -146,7 +196,7 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
     }
     if s.outputs.xlsx {
         let p = target("xlsx");
-        office::write_xlsx(&pages_md, &p)?;
+        office::write_xlsx(&pages_md, Some(&analysis.tables), &p)?;
         written.push(p);
     }
     if s.outputs.markdown {
@@ -161,7 +211,7 @@ pub async fn process(input: &Path, s: &Settings) -> Result<FileReport, String> {
         written.push(p);
     }
 
-    Ok(FileReport { written, pages: result.pages.len(), ocr_items })
+    Ok(FileReport { written, pages: result.pages.len(), ocr_items, analysis })
 }
 
 /// Depuración: los bloques de diseño de cada página, en JSON.
@@ -180,7 +230,12 @@ pub async fn debug_blocks(input: &Path, engine: Engine, tessdata: &str) -> Resul
         quiet: true,
         ..Default::default()
     };
-    let r = LiteParse::new(config).parse_input(PdfInput::Bytes(data)).await.map_err(|e| e.to_string())?;
+    let mut r = LiteParse::new(config).parse_input(PdfInput::Bytes(data)).await.map_err(|e| e.to_string())?;
+    if std::env::var_os("LITEOCR_SIN_TABLAS").is_none() {
+        for p in &mut r.pages {
+            tables::improve_page(p);
+        }
+    }
     let pages: Vec<serde_json::Value> = r
         .pages
         .iter()

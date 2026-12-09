@@ -1,4 +1,4 @@
-# Compila LiteOCR (tools/liteocr) para Windows y publica el zip portable como artefacto.
+# Compila LiteOCR (tools/liteocr) para Windows y publica el ejecutable como artefacto.
 name: LiteOCR
 
 on:
@@ -76,19 +76,11 @@ jobs:
           target/release/liteocr.exe --cli --tesseract --formatos pdf,docx,xlsx --salida "$(cygpath -w "$T/out")" packaging/prueba.png
           ls -la "$T/out"
 
-      - name: Empaquetar
-        run: |
-          # Runtime de Visual C++ junto al programa, para equipos que no lo tengan instalado.
-          EXTRA_FILES=""
-          for d in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
-            [ -f "/c/Windows/System32/$d" ] && EXTRA_FILES="$EXTRA_FILES /c/Windows/System32/$d"
-          done
-          export EXTRA_FILES
-          OUT_DIR="$GITHUB_WORKSPACE/dist" packaging/empaquetar.sh target/release/liteocr.exe \
-            "$T/pdfium/bin/pdfium.dll" LiteOCR-windows-x64 "$T/td"
-
+      # Solo el ejecutable: la carpeta portable (pdfium.dll, runtime de Visual C++, modelos y
+      # datos de idioma) ya la tiene el usuario; basta con sustituir liteocr.exe.
+      # Para volver a generar el zip completo: packaging/empaquetar.sh.
       - uses: actions/upload-artifact@v4
         with:
-          name: LiteOCR-windows-x64
-          path: dist/LiteOCR-windows-x64.zip
+          name: liteocr-exe
+          path: tools/liteocr/target/release/liteocr.exe
           if-no-files-found: error

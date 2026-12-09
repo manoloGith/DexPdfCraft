@@ -270,8 +270,9 @@ fn spans_paragraph(spans: Vec<Span>, prefix: Option<String>) -> docx_rs::Paragra
 // ---------------------------------------------------------------- Excel
 
 /// Hoja «Documento» con todo el contenido en orden (cada tabla en sus celdas) y una hoja más por
-/// cada tabla encontrada.
-pub fn write_xlsx(pages: &[String], out: &Path) -> Result<(), String> {
+/// cada tabla encontrada. Con `tables`, las hojas de tablas salen de ahí (una tabla partida por
+/// un salto de página va entera en una hoja); si no, de las tablas del Markdown.
+pub fn write_xlsx(pages: &[String], tables_in: Option<&[crate::tables::Grid]>, out: &Path) -> Result<(), String> {
     use rust_xlsxwriter::{Format, FormatBorder, Workbook};
 
     let e = |err: rust_xlsxwriter::XlsxError| format!("no se pudo escribir el Excel: {err}");
@@ -317,6 +318,14 @@ pub fn write_xlsx(pages: &[String], out: &Path) -> Result<(), String> {
         }
     }
 
+    if let Some(grids) = tables_in {
+        for (i, g) in grids.iter().enumerate() {
+            let ws = wb.add_worksheet().set_name(format!("Tabla {}", i + 1)).map_err(e)?;
+            crate::tables::write_grid(ws, 0, g).map_err(e)?;
+            ws.autofit();
+        }
+        return wb.save(out).map_err(e);
+    }
     for (i, (page, rows)) in tables.iter().enumerate() {
         let name = format!("Tabla {} (pág. {})", i + 1, page);
         let ws = wb.add_worksheet().set_name(name.chars().take(31).collect::<String>()).map_err(e)?;
@@ -406,7 +415,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let pages = vec!["# Hola\n\n| A | B |\n|---|---|\n| 1 | x |\n".to_string(), "Fin.".to_string()];
         write_docx(&pages, &dir.join("a.docx")).unwrap();
-        write_xlsx(&pages, &dir.join("a.xlsx")).unwrap();
+        write_xlsx(&pages, None, &dir.join("a.xlsx")).unwrap();
         assert!(std::fs::metadata(dir.join("a.docx")).unwrap().len() > 1000);
         assert!(std::fs::metadata(dir.join("a.xlsx")).unwrap().len() > 1000);
         let _ = std::fs::remove_dir_all(&dir);

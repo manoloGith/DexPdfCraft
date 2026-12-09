@@ -10,7 +10,25 @@ Uso
    la carpeta "data" junto al programa, así que la carpeta entera sigue siendo portable.
 4. Arrastra PDF o imágenes (PNG, JPG, TIFF, BMP, GIF, WebP) a la ventana, o usa
    "Añadir archivos" / "Añadir carpeta".
-5. Elige el motor, los formatos de salida y pulsa "Procesar".
+5. Elige los formatos de salida y pulsa "Procesar". El motor de OCR, los idiomas, la
+   resolución y los modelos están en Configuración (el engranaje).
+
+Visor y tablas
+--------------
+- Al seleccionar un archivo se ve a la derecha. Zoom con los botones, + / -, Control +
+  rueda del ratón o "ajustar al ancho / a la página"; cambia de página con las flechas.
+- "Detectar tablas" (icono de tabla con lupa) marca en azul cada tabla, también las que
+  no tienen bordes y las que continúan en la página siguiente (se unen en una sola).
+  Sobre cada tabla: "Exportar tabla N" guarda solo esa tabla (Excel, CSV, Word o
+  Markdown) y "×" la quita si no es una tabla.
+- "Recuadro" (icono de selección): arrastra sobre la página para marcar una zona y se
+  buscará una tabla solo ahí dentro. Útil cuando la detección automática no la ve o la
+  corta mal. Esc para salir de la herramienta.
+
+Actualizar
+----------
+Las versiones nuevas pueden traer solo liteocr.exe: sustituye el de esta carpeta y
+conserva lo demás (pdfium.dll, las DLL y la carpeta data con los modelos).
 
 Salidas (con el sufijo _ocr junto al original, o en la carpeta que elijas)
 -------
@@ -42,6 +60,7 @@ Modo línea de comandos
 ----------------------
   liteocr.exe --cli [--descargar] [--ocria | --tesseract]
           [--formatos pdf,diseno,docx,xlsx,md,txt] [--salida CARPETA] archivo1.pdf foto.jpg ...
+  liteocr.exe --cli --tablas documento.pdf     (muestra las tablas encontradas)
 
 Aviso de Windows
 ----------------
@@ -51,6 +70,6 @@ y las DLL de Visual C++ que lo acompañan.
 
 Licencias
 ---------
-LiteOCR usa LiteParse (Apache-2.0), PDFium (BSD-3), Tesseract (Apache-2.0) y los datos
-de tessdata_best (Apache-2.0). OCRia-nano tiene su propia licencia, que se acepta al
-descargarlo: https://huggingface.co/llamaindex/OCRia-nano
+LiteOCR usa Slint (licencia Royalty-free 2.0), LiteParse (Apache-2.0), PDFium (BSD-3),
+Tesseract (Apache-2.0) y los datos de tessdata_best (Apache-2.0). OCRia-nano tiene su
+propia licencia, que se acepta al descargarlo: https://huggingface.co/llamaindex/OCRia-nano
