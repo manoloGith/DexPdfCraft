@@ -37,7 +37,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pdfium"
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/pdfium.tgz" \
             "https://github.com/run-llama/pdfium-binaries/releases/download/${PDFIUM_TAG}/pdfium-win-x64.tgz"
-          tar -xzf "$RUNNER_TEMP/pdfium.tgz" -C "$RUNNER_TEMP/pdfium"
+          tar --force-local -xzf "$RUNNER_TEMP/pdfium.tgz" -C "$RUNNER_TEMP/pdfium"
           echo "PDFIUM_LIB_PATH=$RUNNER_TEMP/pdfium/lib" >> "$GITHUB_ENV"
           echo "PDFIUM_INCLUDE_PATH=$RUNNER_TEMP/pdfium/include" >> "$GITHUB_ENV"
 
